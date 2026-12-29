@@ -781,11 +781,26 @@ def extra_filters(app):
 
     return rv
 
+def is_local_request(request):
+    # Reject DNS rebinding: the Host header must name this machine, and a
+    # browser-supplied Origin must match it.
+    allowed = { 'localhost', '127.0.0.1', '[::1]' }
+    if settings.BIND_ADDRESS not in ('0.0.0.0', '::'):
+        allowed.add(settings.BIND_ADDRESS)
+    host = request.headers.get('Host', '').lower()
+    if host not in { f'{h}:{settings.PORT_NUMBER}' for h in allowed }:
+        return False
+    origin = request.headers.get('Origin')
+    return origin is None or origin.lower() == f'http://{host}'
+
 @web.middleware
 async def auth_everything(request, handler):
 
     # during setup, no login needed
     if STATUS.force_local_mode or STATUS.setup_mode:
+        if not is_local_request(request):
+            raise web.HTTPForbidden(text='Bad Host or Origin header')
+
         # bypass security completely
         ses = await get_session(request)
         if not ses:
